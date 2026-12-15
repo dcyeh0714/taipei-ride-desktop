@@ -3,6 +3,14 @@
 執行：streamlit run app_user.py
 最終版：整合團隊引擎 moto_engine / bike_engine / planner
 """
+import os
+import time as _time
+
+# 雲端主機（Streamlit Cloud）預設是 UTC，要先設成台灣時間，不然「現在幾點」會差 8 小時
+os.environ["TZ"] = "CST-8"          # 固定 UTC+8（台灣沒有日光節約時間）；Windows 本機沒有 tzset，本來就是台灣時間
+if hasattr(_time, "tzset"):
+    _time.tzset()
+
 import html
 import re
 from datetime import time
@@ -485,7 +493,7 @@ def _food_nearby():
 
 
 def _food_along():
-    st.caption("選起點和想去的地方，列出每一段路「順路」的店（離兩點連線不遠）。路線目前是直線估算，不是真實導航路線。")
+    st.caption("選起點和想去的地方，列出每一段路「順路」的店（離沿著道路的路線不遠）。地圖上的路線是機車路網上的最短路線，實際怎麼騎請看「路線推薦」。")
     st.session_state.setdefault('d_start', pid_of('台北車站') or PLACE_IDS[0])
     st.session_state.setdefault('d_stops', [x for x in (pid_of('微風信義'), pid_of('台北小巨蛋')) if x])
     c1, c2 = st.columns([1, 2])
@@ -499,14 +507,22 @@ def _food_along():
         return
     kind = 'tea' if kind_label == "下午茶" else 'meal'
     ids = [start] + stops
-    pts, shops = [data.place(i) for i in ids], []
+    pts, shops, lines = [data.place(i) for i in ids], [], []
     for a_id, b_id in zip(ids[:-1], ids[1:]):
         if a_id == b_id:
             st.info(f"「{nm(a_id)}」連著出現兩次，這一段略過。")
             continue
         A, B = data.place(a_id), data.place(b_id)
-        items, n_match = dining.along_leg(A, B, kind, corridor, 6)
-        st.markdown(f"**{nm(a_id)} → {nm(b_id)}**　約 {float(haversine_km(A, B)) * DETOUR:.1f} 公里")
+        try:
+            coords, km = ui_engines.road_path(A, B)
+            items, n_match = dining.along_path(coords, kind, corridor, 6)
+            dist_txt = f"沿道路約 {km:.1f} 公里"
+        except Exception:                                   # 路網找不到路時，退回直線估算
+            coords = [(A['lat'], A['lng']), (B['lat'], B['lng'])]
+            items, n_match = dining.along_leg(A, B, kind, corridor, 6)
+            dist_txt = f"約 {float(haversine_km(A, B)) * DETOUR:.1f} 公里（直線估算）"
+        lines.append(coords)
+        st.markdown(f"**{nm(a_id)} → {nm(b_id)}**　{dist_txt}")
         if not items:
             st.info("這一段在範圍內沒有符合的店（可能只是 OpenStreetMap 沒有收錄）。可以放大「離路線多遠」。")
             continue
@@ -515,7 +531,8 @@ def _food_along():
                                     "地圖": gmaps(f"{x['name']} {x['lat']},{x['lng']}")} for x in items]),
                      hide_index=True, column_config={"地圖": st.column_config.LinkColumn("評價／營業時間", display_text="Google 地圖")})
     mp = folium.Map(location=[sum(p['lat'] for p in pts) / len(pts), sum(p['lng'] for p in pts) / len(pts)], zoom_start=13, tiles="OpenStreetMap")
-    folium.PolyLine([(p['lat'], p['lng']) for p in pts], color=NAVY, weight=3, dash_array="6 6", opacity=0.7).add_to(mp)
+    for coords in lines:
+        folium.PolyLine(coords, color=NAVY, weight=4, opacity=0.75).add_to(mp)
     for i, (pid_, p) in enumerate(zip(ids, pts)):
         folium.Marker([p['lat'], p['lng']], tooltip=nm(pid_), icon=folium.DivIcon(html=(
             f'<div style="background:{NAVY};color:#fff;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;'

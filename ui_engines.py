@@ -48,12 +48,41 @@ def show_map(m, key, height=420):
 
 
 def depart_input(prefix, default_time=None):
-    """出發日期＋時間。路線頁預設現在；行程頁傳 default_time=time(9, 0)（和手機版一樣預設早上 9 點）。"""
-    now = datetime.now()
-    c1, c2 = st.columns(2)
-    d = c1.date_input("出發日期", now.date(), min_value=now.date() - timedelta(days=7), max_value=now.date() + timedelta(days=15), key=prefix + "_d")
-    t = c2.time_input("出發時間", default_time or now.time().replace(second=0, microsecond=0), step=600, key=prefix + "_t")
+    """出發日期＋時間。路線頁預設「現在出發」（台灣時間；勾著時按下查詢那一刻的時間），取消勾選才用自己設定的時間；
+    行程頁傳 default_time=time(9, 0)（和手機版一樣預設早上 9 點）。時間可以直接打字，例如 14:30。
+    （路線頁的輸入在 st.form 裡，表單內不能放一般按鈕，所以用勾選框。）"""
+    now = datetime.now().replace(second=0, microsecond=0)
+    kd, kt = prefix + "_d", prefix + "_t"
+    st.session_state.setdefault(kd, now.date())
+    st.session_state.setdefault(kt, default_time or now.time())
+    cols = st.columns([2, 2, 1] if default_time is None else [1, 1], vertical_alignment="bottom")
+    d = cols[0].date_input("出發日期", min_value=now.date() - timedelta(days=7), max_value=now.date() + timedelta(days=15), key=kd)
+    t = cols[1].time_input("出發時間", step=300, key=kt, help="可以直接打字，例如 14:30；下拉選單每 5 分鐘一格")
+    if default_time is None and cols[2].checkbox("🕒 現在出發", value=True, key=prefix + "_now",
+                                                 help="勾著：用按下查詢那一刻的時間。想查別的時間，取消勾選再設定日期和時間"):
+        return datetime.now().replace(second=0, microsecond=0)
     return datetime.combine(d, t)
+
+
+def road_path(a, b):
+    """沿著機車路網的最短路線：a, b 為 dict(lat, lng)。回傳（[(lat, lng), ...], 公里）。
+    用路長當權重（不受情境影響、不需要鎖），只用來畫圖和找順路的店。"""
+    import networkx as nx
+    M = get_moto()
+    G = M.G
+    s, t = M.nearest_node(a["lng"], a["lat"]), M.nearest_node(b["lng"], b["lat"])
+    path = nx.shortest_path(G, s, t, weight=lambda u, v, dd: min(e["length"] for e in dd.values()))
+    coords, km = [(a["lat"], a["lng"])], 0.0
+    for u, v in zip(path[:-1], path[1:]):
+        e = min(G[u][v].values(), key=lambda e: e["length"])
+        km += e["length"] / 1000
+        geom = e.get("geometry")
+        if geom is not None and hasattr(geom, "coords"):
+            coords += [(y, x) for x, y in geom.coords]
+        else:
+            coords += [(G.nodes[u]["y"], G.nodes[u]["x"]), (G.nodes[v]["y"], G.nodes[v]["x"])]
+    coords.append((b["lat"], b["lng"]))
+    return coords, km
 
 
 def rain_input(prefix):
