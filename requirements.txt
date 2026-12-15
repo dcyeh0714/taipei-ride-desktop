@@ -1,15 +1,16 @@
-streamlit>=1.40
-streamlit-folium
-folium
-altair
-pandas
-numpy
-requests
-osmnx
-networkx
-geopandas
-shapely
-pyproj
-scipy
-fastapi
-uvicorn
+# 電腦版（Streamlit Community Cloud）用；版本和本機測試通過的環境一致
+streamlit==1.51.0
+streamlit-folium==0.28.1
+folium==0.20.0
+altair==5.5.0
+pandas==2.3.3
+numpy==2.3.5
+requests==2.32.5
+osmnx==2.1.1
+networkx==3.5
+geopandas==1.2.0
+shapely==2.2.0
+pyproj==3.8.0
+scipy==1.16.3
+# osmnx 找最近路口（nearest_nodes）需要；少了它會出現 ImportError
+scikit-learn==1.7.2
