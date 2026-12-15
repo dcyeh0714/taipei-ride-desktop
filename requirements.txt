@@ -1,0 +1,15 @@
+streamlit>=1.40
+streamlit-folium
+folium
+altair
+pandas
+numpy
+requests
+osmnx
+networkx
+geopandas
+shapely
+pyproj
+scipy
+fastapi
+uvicorn

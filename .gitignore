@@ -1,0 +1,20 @@
+# 金鑰：不要上傳
+.env
+google_api_key.txt
+.streamlit/secrets.toml
+
+# 原始大檔（請上傳 tools/shrink_data.py 產生的 .csv.gz）
+data/seg_edge_risk_lookup.csv
+data/node_edge_risk_lookup.csv
+data/accident_fixed.csv
+
+# Google 資料的暫存（條款不允許長期保存）
+food_cache.json
+places_usage.json
+
+# 站內熱門紀錄（執行時產生）
+data/popular.json
+
+__pycache__/
+.ipynb_checkpoints/
+*.html
