@@ -200,6 +200,27 @@ def _set_trip_spots(names):
     st.session_state["trip_spots"] = names
 
 
+STAY_OPTS = [20, 30, 45, 60, 90, 120, 150, 180, 240]
+_fmt_min = lambda m: (f"{m // 60} 小時" + (f" {m % 60} 分" if m % 60 else "")) if m >= 60 else f"{m} 分"
+
+
+def stay_box(picked, customs, default_stay):
+    """自訂停留時間（選填）：每個已選的地方可以改要待多久；改過的不會被自動縮短。回傳 plan_trip 的 stay_override（{名稱: 分鐘}）。"""
+    rows = [(n, int(default_stay.get(n, 60))) for n in picked] + [(c["name"], int(c.get("stay_min") or 60)) for c in customs]
+    if not rows:
+        return {}
+    out = {}
+    n_set = sum(1 for n, _ in rows if st.session_state.get(f"stay_{n}"))
+    with st.expander("⏱️ 調整每個地方待多久（選填）" + (f"・已自訂 {n_set} 個" if n_set else ""), expanded=n_set > 0):
+        st.caption("不改就用建議時間，時間不夠時系統會自動縮短；自己設定的時間不會被縮短。")
+        for n, d in rows:
+            v = st.selectbox(n, [0] + STAY_OPTS, key=f"stay_{n}",
+                             format_func=lambda m, d=d: f"建議 {_fmt_min(d)}" if m == 0 else _fmt_min(m))
+            if v:
+                out[n] = int(v)
+    return out
+
+
 def render_trip():
     P = get_planner()
     hot = load_hot()
@@ -222,11 +243,13 @@ def render_trip():
         for col, cb in zip(st.columns(len(combos)), combos):
             col.button("🔥 " + "＋".join(cb["spots"]) + f"（{cb['count']} 次）", key="hot_" + "|".join(cb["spots"]),
                        on_click=_set_trip_spots, args=(cb["spots"],), use_container_width=True)
+    # 景點選單放在表單外面：選了之後下面的「停留時間」才會馬上跟著變
+    picked = st.multiselect(f"想去的景點（最多 {room} 個；🔥＝站內熱門）", names, max_selections=room, key="trip_spots", placeholder="輸入名稱搜尋，例如：故宮",
+                            format_func=lambda n: ("🔥 " if counts.get(n) else "") + n + IO_LABEL.get(io_of.get(n, ""), ""))
+    stay_override = stay_box(picked, lst, dict(zip(t["name"], pd.to_numeric(t["stay_min"], errors="coerce").fillna(60).astype(int))))
     meals = meal_box()
     with st.form("trip_form"):
         start = place_input("出發地", "台北車站", "trip_start", extra=_anchor_names())
-        picked = st.multiselect(f"想去的景點（最多 {room} 個；🔥＝站內熱門）", names, max_selections=room, key="trip_spots", placeholder="輸入名稱搜尋，例如：故宮",
-                                format_func=lambda n: ("🔥 " if counts.get(n) else "") + n + IO_LABEL.get(io_of.get(n, ""), ""))
         depart = depart_input("trip", default_time=time(9, 0))
         c1, c2 = st.columns(2)
         hours = c1.selectbox("幾點前要回到終點", [None, 4, 6, 8, 10, 12], key="trip_hours",
@@ -240,7 +263,8 @@ def render_trip():
             st.warning("請至少選 1 個景點")
         else:
             with st.spinner("比較每一種順序中（景點越多越久）…"):
-                st.session_state["trip_R"] = P.plan_trip(start, picked, depart, duration_h=hours, w=w, rain_prob=rain, meals=meals, custom_spots=list(lst) or None)
+                st.session_state["trip_R"] = P.plan_trip(start, picked, depart, duration_h=hours, w=w, rain_prob=rain, meals=meals, custom_spots=list(lst) or None,
+                                                             stay_override=stay_override or None)
     R = st.session_state.get("trip_R")
     if not R:
         return
