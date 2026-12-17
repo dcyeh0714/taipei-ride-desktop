@@ -234,7 +234,7 @@ st.markdown(H(
     '<div class="hero"><h1>🛵 台北機車行程安全評估</h1>',
     '<p>外縣市朋友來台北玩、租機車跑景點？出發前花 30 秒，看看哪個順序比較順、比較安全。</p>',
     '<div class="chips"><span>👥 給外縣市旅客</span><span>🛡️ 事故資料驅動</span>',
-    f'<span>📊 {int(data.meta.get("n_accidents", 0)):,} 起機車事故（第 1 當事人）</span><span>📍 {len(spots)} 個景點</span></div></div>'),
+    f'<span>📊 112–114 年 {len(hot):,} 起機車事故（第 1 當事人）</span><span>📍 {len(spots)} 個景點</span></div></div>'),
     unsafe_allow_html=True)
 
 # ═════════════════════════ 首頁「行程建議」：一個問題、一個答案 ═════════════════════════
@@ -311,32 +311,61 @@ def page_hist():
                "④ 路名是從地址文字辨識出來的，少數可能有誤。")
 
 # ═════════════════════════ 分頁二：景點風險地圖 ═════════════════════════
+SPOT_R_M = 300          # 景點周邊範圍（和手機版 /spots/risk 相同）
+
+
+def spot_level(n, ratio):
+    """和手機版相同：少於 10 起標「資料少」；對全市平均 ≥1.6 倍為高、≥1.0 為中。"""
+    return "資料少" if n < hotspot.MIN_N else ("高" if ratio >= 1.6 else ("中" if ratio >= 1.0 else "低"))
+
+
+@st.cache_data
+def spot_risk_table(slot, pts):
+    """每個景點周邊 300 公尺的事故數與「對全市平均的倍數」。資料：112–114 年、機車為第 1 當事人（moto_3yr）。"""
+    d = hot if slot == "全天" else hot[hot['時段'] == slot]
+    rows = []
+    for pid, name, lat, lng in pts:
+        b = hotspot.blurb(d, lat, lng, SPOT_R_M)
+        ratio = float(b['ratio']) if b['ratio'] == b['ratio'] else 0.0
+        rows.append(dict(id=pid, name=name, lat=lat, lng=lng, n=b['n'], ratio=round(ratio, 2),
+                         level=spot_level(b['n'], ratio), types='、'.join(b.get('types') or []) or '—'))
+    return pd.DataFrame(rows).set_index('id')
+
+
+def spot_points():
+    s = places[places['kind'] == '景點']
+    return tuple((pid, r['name'], float(r['lat']), float(r['lng'])) for pid, r in s.iterrows())
+
+
 def page_map():
     dep = st.session_state.get('depart', time(10, 0))
-    default_slot = slot_of(dep.hour * 60 + dep.minute)
-    slot = st.selectbox("選擇時段", SLOT_NAMES, index=SLOT_NAMES.index(default_slot), key='slot_sel')
-    rk = data.risk.xs(slot, level='slot')[['index', 'top_types']].join(places[['name', 'lat', 'lng', 'kind']])
-    rk['level'] = rk['index'].map(data.level)
+    opts = ["全天"] + SLOT_NAMES
+    slot = st.selectbox("選擇時段", opts, index=0, key='slot_sel',
+                        help=f"預設看全天。出發時間 {dep.strftime('%H:%M')} 屬於「{slot_of(dep.hour * 60 + dep.minute)}」。")
+    rk = spot_risk_table(slot, spot_points())
     mc, rc = st.columns([3, 2])
     with mc:
         m2 = folium.Map(location=[25.055, 121.54], zoom_start=11, tiles="OpenStreetMap")
         for pid, r in rk.iterrows():
-            folium.CircleMarker([r.lat, r.lng], radius=7 + min(r['index'], 12) * 1.7, color='#fff', weight=1.5,
-                                fill=True, fill_color=LEVEL_COLOR[r.level], fill_opacity=0.8,
-                                tooltip=f"{em(pid)} {r['name']}｜指數 {r['index']:.1f}｜風險{r.level}｜{r.top_types}").add_to(m2)
+            folium.CircleMarker([r.lat, r.lng], radius=6 + min(r['ratio'], 4) * 4, color='#fff', weight=1.5,
+                                fill=True, fill_color=LEVEL_COLOR.get(r.level, '#9aa5b1'), fill_opacity=0.8,
+                                tooltip=f"{em(pid)} {r['name']}｜周邊 {r.n} 起｜全市平均的 {r.ratio:.1f} 倍｜{r.level}｜{r.types}").add_to(m2)
         st_folium(m2, height=480, use_container_width=True, returned_objects=[])
-        st.caption("圓越大、越紅＝該時段周邊 500 公尺事故越集中。滑鼠移上去可看常見事故型態。")
+        st.caption(f"圓越大、越紅＝景點周邊 {SPOT_R_M} 公尺的機車事故比全市平均越多（灰色＝不到 10 起，資料少）。"
+                   "資料：112–114 年台北市機車事故（第 1 當事人為機車），和手機版、熱力圖同一份。")
     with rc:
-        rk2 = rk.reset_index().sort_values('index', ascending=False).head(20)
+        rk2 = rk[rk['level'] != '資料少'].reset_index().sort_values('ratio', ascending=False).head(20)
         bar = alt.Chart(rk2).mark_bar(cornerRadiusTopRight=4, cornerRadiusBottomRight=4).encode(
             y=alt.Y('name:N', sort=None, title=None),
-            x=alt.X('index:Q', title='風險指數'),
+            x=alt.X('ratio:Q', title='對全市平均的倍數'),
             color=alt.Color('level:N', legend=None, scale=alt.Scale(domain=['低', '中', '高'],
                             range=[LEVEL_COLOR['低'], LEVEL_COLOR['中'], LEVEL_COLOR['高']])),
-            tooltip=[alt.Tooltip('name:N', title='地點'), alt.Tooltip('index:Q', title='指數', format='.1f')],
+            tooltip=[alt.Tooltip('name:N', title='地點'), alt.Tooltip('n:Q', title='周邊事故數'),
+                     alt.Tooltip('ratio:Q', title='倍數', format='.1f')],
         ).properties(height=480)
         show_chart(bar)
-        st.caption(f"右圖只列風險最高的 20 個地點（共 {len(rk)} 個）。")
+        st.caption(f"右圖只列倍數最高的 20 個景點（共 {len(rk)} 個）。事故多不一定代表地點危險，也可能是車流量大。"
+                   "這張圖是直接數事故，路線和行程的風險則來自風險模型。")
 
 # ═════════════════════════ 分頁三：資料與方法 ═════════════════════════
 
@@ -392,10 +421,9 @@ def page_overview():
         hbar(top, '路段', '事故數', NAVY, '事故數')
     with c2:
         st.markdown("##### 周邊事故最多的景點（前 10）")
-        t = data.risk.reset_index().drop_duplicates('id')
-        t = t[t['id'].isin(spots.index)].sort_values('total_count', ascending=False).head(10)[['name', 'total_count']]
-        t.columns = ['景點', '周邊500m事故數']
-        hbar(t, '景點', '周邊500m事故數', TEAL, '周邊 500 公尺事故數')
+        t = spot_risk_table("全天", spot_points()).sort_values('n', ascending=False).head(10)[['name', 'n']]
+        t.columns = ['景點', '周邊事故數']
+        hbar(t, '景點', '周邊事故數', TEAL, f'周邊 {SPOT_R_M} 公尺事故數（112–114 年）')
     with st.container(border=True):
         st.markdown("##### 我們從資料裡檢驗出的三件事")
         st.markdown(
@@ -675,7 +703,7 @@ PAGES = {"🧭 行程規劃": page_trip, "🛣️ 路線推薦": page_route, "�
          "📊 資料總覽": page_overview, "🔌 API 與整合": page_api, "📖 資料與方法": page_info}
 with st.sidebar:
     st.markdown("### 🛵 台北機車風險平台")
-    st.caption("114 年資料｜最終整合版")
+    st.caption("112–114 年資料｜最終整合版")
     page = st.radio("功能選單", list(PAGES), key='page', label_visibility="collapsed")
     st.divider()
     st.caption("停車、新聞等資料尚未完整，各頁會標示資料來源與限制。")
